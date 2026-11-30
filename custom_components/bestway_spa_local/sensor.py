@@ -9,8 +9,10 @@ HEAT_STATES = {
     0: "off",
     1: "starting",
     2: "heating",
-    3: "maintaining_idle",
-    4: "maintaining_heating",
+    3: "heating",
+    4: "target_reached",
+    5: "target_reached",
+    6: "target_reached",
 }
 FILTER_STATES = {0: "off", 1: "starting", 2: "running", 3: "waiting"}
 SENSORS = {
@@ -36,9 +38,8 @@ class BestwaySensor(BestwayEntity, SensorEntity):
             self._attr_state_class = SensorStateClass.MEASUREMENT
         elif key in ("heater_state", "filter_state"):
             self._attr_device_class = SensorDeviceClass.ENUM
-            self._attr_options = list(
-                (HEAT_STATES if key == "heater_state" else FILTER_STATES).values()
-            )
+            states = HEAT_STATES if key == "heater_state" else FILTER_STATES
+            self._attr_options = list(dict.fromkeys(states.values()))
         else:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_native_unit_of_measurement = "%"

@@ -4,6 +4,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.exceptions import HomeAssistantError
 
 from .entity import BestwayEntity
+from .protocol import bubbles_level
 
 LEVELS = {"off": 0, "low": 50, "high": 100}
 
@@ -22,14 +23,7 @@ class BestwayBubbles(BestwayEntity, SelectEntity):
 
     @property
     def current_option(self):
-        value = self.coordinator.data.bubbles
-        if value == 0:
-            return "off"
-        if 1 <= value <= 99:
-            return "low"
-        if value == 100:
-            return "high"
-        return None
+        return bubbles_level(self.coordinator.data.bubbles)
 
     async def async_select_option(self, option):
         if option not in LEVELS:

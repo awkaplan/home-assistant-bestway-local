@@ -33,6 +33,10 @@ class CommandAmbiguousError(ProtocolError):
     """Sent control outcome is unknown; do not replay."""
 
 
+class CommandNotAppliedError(ProtocolError):
+    """Acknowledged, but the spa still reports another value. The session is healthy."""
+
+
 class ValidationError(ValueError):
     """Invalid control input."""
 
@@ -120,6 +124,31 @@ def encode_control(state, updates):
             raw[offset] = number
         mask |= 1 << attr
     return b"\x01" + mask.to_bytes(4, "big") + raw
+
+
+def bubbles_level(value):
+    """Native intensity as off/low/high; pumps report low as anything from 38 to 52."""
+    if value == 0:
+        return "off"
+    if 1 <= value <= 99:
+        return "low"
+    if value == 100:
+        return "high"
+    return None
+
+
+def is_applied(state, updates):
+    """Whether a state already shows every requested value."""
+    for key, requested in updates.items():
+        if key in ("heat", "filter"):
+            matches = bool(getattr(state, f"{key}_code")) == requested
+        elif key == "bubbles":
+            matches = bubbles_level(state.bubbles) == bubbles_level(requested)
+        else:
+            matches = getattr(state, key) == requested
+        if not matches:
+            return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -213,6 +242,8 @@ class Client:
         discovery_port=12414,
         *,
         heartbeat_interval=4,
+        confirm_timeout=15,
+        confirm_interval=1,
     ):
         self.host = host
         self.passcode = passcode
@@ -226,6 +257,8 @@ class Client:
         self._lock = asyncio.Lock()
         self._sequence = 0
         self._heartbeat_interval = heartbeat_interval
+        self._confirm_timeout = confirm_timeout
+        self._confirm_interval = confirm_interval
         self._opener = None
         self._generation = 0
 
@@ -356,24 +389,30 @@ class Client:
                 sequence = self._sequence.to_bytes(4, "big")
                 sent = True
                 await self._exchange(0x93, sequence + control, 0x94, sequence)
-                self.last_state = await self._read()
-                for key, requested in updates.items():
-                    observed = getattr(
-                        self.last_state,
-                        {"heat": "heat_code", "filter": "filter_code"}.get(key, key),
-                    )
-                    if key in ("heat", "filter"):
-                        observed = bool(observed)
-                    if observed != requested:
-                        raise ProtocolError("Control readback differs from request")
+                await self._confirm(updates)
                 return self.last_state
-            except ValueError:
+            except ValueError, CommandNotAppliedError:
                 raise
             except BaseException as err:
                 await self.async_close()
                 if sent and isinstance(err, Exception):
                     raise CommandAmbiguousError("Control outcome is unconfirmed") from err
                 raise
+
+    async def _confirm(self, updates):
+        """Read until the spa shows a control, which can trail its acknowledgement.
+
+        Runs under the lock, so it must keep the session alive itself.
+        """
+        deadline = asyncio.get_running_loop().time() + self._confirm_timeout
+        while True:
+            self.last_state = await self._read()
+            if is_applied(self.last_state, updates):
+                return
+            if asyncio.get_running_loop().time() >= deadline:
+                raise CommandNotAppliedError("Spa still reports a different value")
+            await asyncio.sleep(self._confirm_interval)
+            await self._exchange(0x15, b"", 0x16)
 
     async def _heartbeat_loop(self):
         try:

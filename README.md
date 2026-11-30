@@ -105,9 +105,9 @@ a separate switch. Turning the integration off, unloading it, restarting HA or
 removing it never turns the physical spa off. Local panel controls remain the
 authority for the equipment's interlocks and physical operating state.
 
-The climate entity does not equate heater enabled with element energized:
-maintaining-with-element-off is idle, while heating and
-maintaining-with-element-on are heating. Filter waiting is distinguished from
+The climate entity does not equate heater enabled with element energized: once
+V01 E32 reports the target as reached it is idle, otherwise an enabled heater is
+heating. Pumps do not follow the published meaning of heater codes 3 and 4. Filter waiting is distinguished from
 running. V01 E32 is target-reached, not an alarm.
 
 Add entities to your existing dashboard in the HA UI or adapt
@@ -123,8 +123,9 @@ Repeated failures back off up to five minutes and mark entities unavailable.
 Sustained failures create one HA Repairs notice, cleared on recovery.
 
 Commands read fresh state, preserve reserved fields, send one control request,
-match its acknowledgement sequence and read state again. An uncertain outcome
-is reported as an error, never automatically replayed. Startup/reconnect/unload
+match its acknowledgement sequence and read state for up to 15 seconds until it
+shows the change. A command the spa does not apply, or an uncertain outcome, is
+reported as an error, never automatically replayed. Startup/reconnect/unload
 send no control commands. Shutdown closes owned sockets and stops owned tasks,
 including an in-progress connection attempt. No polling loop spins while offline.
 

@@ -65,11 +65,11 @@ class BestwayClimate(BestwayEntity, ClimateEntity):
         state = self.coordinator.data
         if not state.power or state.heat_code == 0:
             return HVACAction.OFF
-        if state.heat_code in (2, 4):
-            return HVACAction.HEATING
-        if state.heat_code in (1, 3):
+        # Pumps do not follow the published meaning of codes 3 and 4: 3 is seen
+        # below target and 4 only once E32 reports the target as reached.
+        if state.heat_code == 1 or state.target_reached:
             return HVACAction.IDLE
-        return None
+        return HVACAction.HEATING
 
     async def async_set_temperature(self, **kwargs):
         temperature = kwargs.get(ATTR_TEMPERATURE)

@@ -12,7 +12,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_PASSCODE, CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL, DOMAIN, normalize_mac
-from .protocol import Client, ProtocolError, SpaState
+from .protocol import Client, CommandNotAppliedError, ProtocolError, SpaState
 
 LOGGER = logging.getLogger(__name__)
 type BestwayConfigEntry = ConfigEntry[BestwayCoordinator]
@@ -92,6 +92,13 @@ class BestwayCoordinator(DataUpdateCoordinator[SpaState]):
         self._operations.add(task)
         try:
             state = await self.client.async_set_values(values)
+        except CommandNotAppliedError as err:
+            # The spa answered throughout, so what it reports is worth showing.
+            if not self.closing:
+                self.async_set_updated_data(self.client.last_state)
+            raise HomeAssistantError(
+                "The spa acknowledged the command but did not apply it"
+            ) from err
         except (ProtocolError, OSError, TimeoutError, ValueError) as err:
             await self.client.async_close()
             self.async_set_update_error(UpdateFailed("Command failed; refresh before trying again"))

@@ -91,7 +91,7 @@ async def test_setup_entities_commands_and_clean_unload(hass, entry, mock_client
         assert entity_id is not None
         state = hass.states.get(entity_id)
         assert state.state == "heat"
-        assert state.attributes["hvac_action"] == "heating"
+        assert state.attributes["hvac_action"] == "idle"
         reached = registry.async_get_entity_id(
             "binary_sensor", DOMAIN, "aabbccddeeff_target_reached"
         )
@@ -265,6 +265,24 @@ async def test_command_failure_marks_unavailable_and_does_not_retry(hass, entry,
         await coordinator.async_shutdown()
 
 
+async def test_unapplied_command_keeps_entities_available(hass, entry, mock_client):
+    from homeassistant.exceptions import HomeAssistantError
+
+    from custom_components.bestway_spa_local.coordinator import BestwayCoordinator
+    from custom_components.bestway_spa_local.protocol import CommandNotAppliedError
+
+    with patch("custom_components.bestway_spa_local.coordinator.Client", return_value=mock_client):
+        coordinator = BestwayCoordinator(hass, entry)
+        mock_client.async_set_values.side_effect = CommandNotAppliedError("different value")
+        with pytest.raises(HomeAssistantError, match="did not apply"):
+            await coordinator.async_apply({"target_temperature": 100})
+        assert coordinator.last_update_success
+        assert coordinator.data is mock_client.last_state
+        mock_client.async_set_values.assert_awaited_once()
+        mock_client.async_close.assert_not_awaited()
+        await coordinator.async_shutdown()
+
+
 async def test_repeated_failure_backs_off_and_success_clears_repair(hass, entry, mock_client):
     from homeassistant.helpers import issue_registry as ir
     from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -326,10 +344,21 @@ async def test_temperature_service_converts_display_units_and_applies_mode(
 
 
 @pytest.mark.parametrize(
-    "heat,action",
-    [(0, "off"), (1, "idle"), (2, "heating"), (3, "idle"), (4, "heating"), (255, None)],
+    "heat,reached,action",
+    [
+        (0, False, "off"),
+        (1, False, "idle"),
+        (2, False, "heating"),
+        (3, False, "heating"),
+        (4, True, "idle"),
+        (5, True, "idle"),
+        (6, True, "idle"),
+        (255, False, "heating"),
+    ],
 )
-async def test_heater_state_codes_and_native_unit_changes(hass, entry, mock_client, heat, action):
+async def test_heater_state_codes_and_native_unit_changes(
+    hass, entry, mock_client, heat, reached, action
+):
     from custom_components.bestway_spa_local.climate import BestwayClimate
     from custom_components.bestway_spa_local.coordinator import BestwayCoordinator
 
@@ -337,6 +366,7 @@ async def test_heater_state_codes_and_native_unit_changes(hass, entry, mock_clie
     data[0] |= 2
     data[1] = data[38] = 40
     data[2] = heat
+    data[41] = 0x80 if reached else 0
     state = decode_status(b"\x03" + data)
     with patch("custom_components.bestway_spa_local.coordinator.Client", return_value=mock_client):
         coordinator = BestwayCoordinator(hass, entry)

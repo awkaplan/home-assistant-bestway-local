@@ -101,8 +101,13 @@ class FakeSpa(asyncio.DatagramProtocol):
         ignore_read=False,
         key=p.PRODUCT_KEY,
         apply_control=True,
+        settle_reads=0,
+        low_bubbles=None,
     ):
         self.apply_control = apply_control
+        self.settle_reads = settle_reads
+        self.low_bubbles = low_bubbles
+        self.pending = None
         self.bind = bind
         self.ignore_control = ignore_control
         self.ignore_read = ignore_read
@@ -133,6 +138,8 @@ class FakeSpa(asyncio.DatagramProtocol):
             port=self.tcp.sockets[0].getsockname()[1],
             discovery_port=self.udp.get_extra_info("sockname")[1],
             heartbeat_interval=0.04,
+            confirm_timeout=0.1,
+            confirm_interval=0.01,
         )
 
     async def stop(self):
@@ -164,6 +171,11 @@ class FakeSpa(asyncio.DatagramProtocol):
                     self.read_started.set()
                     if self.ignore_read:
                         continue
+                    if self.pending:
+                        if self.settle_reads:
+                            self.settle_reads -= 1
+                        else:
+                            self.raw, self.pending = self.pending, None
                     response = p.frame(0x91, bytes(self.raw))
                 elif command == 0x93:
                     self.control_started.set()
@@ -178,8 +190,12 @@ class FakeSpa(asyncio.DatagramProtocol):
                     for attr, bit in ((0, 1), (2, 4)):
                         if mask & (1 << attr):
                             self.raw[1] = (self.raw[1] & ~bit) | (control[5] & bit)
+                    if mask & (1 << 11) and self.raw[5] == 50 and self.low_bubbles:
+                        self.raw[5] = self.low_bubbles
                     if not self.apply_control:
                         self.raw = old_raw
+                    elif self.settle_reads:
+                        self.raw, self.pending = old_raw, self.raw
                     # Unsolicited update and wrong sequence are coalesced before matching ack.
                     response = (
                         p.frame(0x91, bytes(self.raw)) + p.frame(0x94, b"xxxx") + p.frame(0x94, seq)
@@ -193,11 +209,11 @@ class FakeSpa(asyncio.DatagramProtocol):
                     writer.write(response[offset : offset + 3])
                     await writer.drain()
                     await asyncio.sleep(0)
-        except asyncio.IncompleteReadError, ConnectionResetError:
+        except asyncio.IncompleteReadError, ConnectionError:
             pass
         finally:
             writer.close()
-            with contextlib.suppress(ConnectionResetError):
+            with contextlib.suppress(ConnectionError):
                 await writer.wait_closed()
             self.writers.discard(writer)
             self.tasks.discard(task)
@@ -308,14 +324,59 @@ async def test_disconnect_is_protocol_error():
 
 
 @pytest.mark.enable_socket
-async def test_readback_mismatch_is_reported_without_replay():
+async def test_unapplied_control_is_reported_without_replay():
     spa = FakeSpa(apply_control=False)
     client = await spa.start()
     try:
         await client.async_open()
-        with pytest.raises(p.CommandAmbiguousError):
+        with pytest.raises(p.CommandNotAppliedError):
             await client.async_set_values({"target_temperature": 100})
         assert len([c for c, _ in spa.commands if c == 0x93]) == 1
+        # The spa answered throughout: the session and its state stay usable.
+        assert client.connected
+        assert client.last_state.target_temperature == 104
+    finally:
+        await client.async_close()
+        await spa.stop()
+
+
+@pytest.mark.enable_socket
+async def test_control_that_settles_late_is_confirmed_with_heartbeats():
+    spa = FakeSpa(settle_reads=3)
+    client = await spa.start()
+    client._heartbeat_interval = 60  # only the confirmation may keep the session alive
+    try:
+        await client.async_open()
+        state = await client.async_set_values({"target_temperature": 100})
+        assert state.target_temperature == 100
+        assert len([c for c, _ in spa.commands if c == 0x93]) == 1
+        assert spa.heartbeats >= 3
+    finally:
+        await client.async_close()
+        await spa.stop()
+
+
+@pytest.mark.enable_socket
+@pytest.mark.parametrize("native", [38, 51])
+async def test_low_bubbles_confirm_at_the_pumps_own_intensity(native):
+    spa = FakeSpa(low_bubbles=native)
+    client = await spa.start()
+    try:
+        await client.async_open()
+        assert (await client.async_set_values({"bubbles": 50})).bubbles == native
+    finally:
+        await client.async_close()
+        await spa.stop()
+
+
+@pytest.mark.enable_socket
+async def test_high_bubbles_do_not_confirm_low():
+    spa = FakeSpa(low_bubbles=100)
+    client = await spa.start()
+    try:
+        await client.async_open()
+        with pytest.raises(p.CommandNotAppliedError):
+            await client.async_set_values({"bubbles": 50})
     finally:
         await client.async_close()
         await spa.stop()

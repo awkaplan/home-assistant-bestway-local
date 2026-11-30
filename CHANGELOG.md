@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Derive heating/idle from E32 (target reached) instead of heater codes 3 and 4.
+- Wait up to 15 seconds for a control to show, and accept the pump's own low
+  bubbles intensity. A control the spa does not apply is reported without marking
+  it unavailable.
+
 ## 0.1.0 — unreleased
 
 - Native local HA configuration and identity-preserving reconfiguration.
