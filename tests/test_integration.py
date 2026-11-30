@@ -348,12 +348,17 @@ async def test_temperature_service_converts_display_units_and_applies_mode(
     [
         (0, False, "off"),
         (1, False, "idle"),
-        (2, False, "heating"),
+        (2, False, "idle"),
         (3, False, "heating"),
         (4, True, "idle"),
         (5, True, "idle"),
-        (6, True, "idle"),
-        (255, False, "heating"),
+        (6, True, "heating"),
+        # The bug this guards: E32 (target reached) latches on, so a pump
+        # heating toward a raised target reports reached=True with an active
+        # heating code. hvac_action must follow the code, not the flag.
+        (3, True, "heating"),
+        (6, True, "heating"),
+        (255, False, "idle"),
     ],
 )
 async def test_heater_state_codes_and_native_unit_changes(

@@ -8,11 +8,11 @@ from .entity import BestwayEntity
 HEAT_STATES = {
     0: "off",
     1: "starting",
-    2: "heating",
+    2: "starting",
     3: "heating",
     4: "target_reached",
-    5: "target_reached",
-    6: "target_reached",
+    5: "starting",
+    6: "heating",
 }
 FILTER_STATES = {0: "off", 1: "starting", 2: "running", 3: "waiting"}
 SENSORS = {

@@ -65,11 +65,14 @@ class BestwayClimate(BestwayEntity, ClimateEntity):
         state = self.coordinator.data
         if not state.power or state.heat_code == 0:
             return HVACAction.OFF
-        # Pumps do not follow the published meaning of codes 3 and 4: 3 is seen
-        # below target and 4 only once E32 reports the target as reached.
-        if state.heat_code == 1 or state.target_reached:
-            return HVACAction.IDLE
-        return HVACAction.HEATING
+        # Heater code drives this, not the E32 "target reached" flag: E32 latches
+        # on and stays set after the target is raised, so the spa heats toward the
+        # new target while still reporting target-reached. Codes seen across many
+        # pumps: 3 and 6 actively heat; 4 is at-target (element off); 1/2/5 are
+        # enabled-but-not-heating (spinning up, or paused while bubbles run).
+        if state.heat_code in (3, 6):
+            return HVACAction.HEATING
+        return HVACAction.IDLE
 
     async def async_set_temperature(self, **kwargs):
         temperature = kwargs.get(ATTR_TEMPERATURE)
